@@ -64,8 +64,13 @@ test('rejects invalid spread choice from decision model without drawing', async 
   });
 });
 
+test('defaults to the demo agent, supports an agent override, and requires an API key', async () => {
+  assert.throws(() => validateConfig({}), /LOBEHUB_API_KEY/);
+  assert.equal(validateConfig({ LOBEHUB_API_KEY: 'test-key' }).agentId, 'agt_example');
+  assert.equal(validateConfig({ LOBEHUB_API_KEY: 'test-key', LOBEHUB_TAROT_AGENT_ID: 'agt_custom' }).agentId, 'agt_custom');
+});
+
 test('reports missing API config clearly and reports upstream API failures', async () => {
-  assert.throws(() => validateConfig({}), /LOBEHUB_API_KEY, LOBEHUB_TAROT_AGENT_ID/);
   await withServer({ config: undefined, env: {}, fetchImpl: async () => { throw new Error('must not call network'); } }, async (base) => {
     // createServer uses the explicit empty env for config validation.
     const result = await post(base, '/api/reading', { question: 'Will I need a key?' });

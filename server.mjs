@@ -25,11 +25,11 @@ function loadEnv(file = path.join(ROOT, '.env')) {
 }
 
 export function validateConfig(env = process.env) {
-  const missing = ['LOBEHUB_API_KEY', 'LOBEHUB_TAROT_AGENT_ID'].filter((key) => !env[key]?.trim() || env[key] === 'replace-me' || env[key] === 'agt_replace-me');
+  const missing = ['LOBEHUB_API_KEY'].filter((key) => !env[key]?.trim() || env[key] === 'replace-me');
   if (missing.length) throw new Error(`Missing required configuration: ${missing.join(', ')}. Copy .env.example to .env and fill in the values.`);
   return {
     apiKey: env.LOBEHUB_API_KEY,
-    agentId: env.LOBEHUB_TAROT_AGENT_ID,
+    agentId: env.LOBEHUB_TAROT_AGENT_ID?.trim() || 'agt_example',
     decisionModel: env.LOBEHUB_DECISION_MODEL || 'openrouter/deepseek-v4.1-flash',
     baseUrl: (env.LOBEHUB_BASE_URL || 'https://chat.example.invalid').replace(/\/$/, '')
   };
