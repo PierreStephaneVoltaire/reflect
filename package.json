@@ -1,0 +1,8 @@
+{
+  "name": "daily-tarot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A local question-led tarot reader with fresh draws and AI interpretation.",
+  "scripts": {"start": "node server.mjs", "test": "node --test"},
+  "engines": {"node": ">=20"}
+}
