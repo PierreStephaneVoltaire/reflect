@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomInt } from 'node:crypto';
+import { createHmac, randomInt, randomUUID } from 'node:crypto';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const SPREADS = {
@@ -25,15 +25,18 @@ function loadEnv(file = path.join(ROOT, '.env')) {
 }
 
 export function validateConfig(env = process.env) {
-  const missing = ['LOBEHUB_API_KEY', 'LITELLM_API_KEY'].filter((key) => !env[key]?.trim() || env[key] === 'replace-me');
+  const missing = ['LOBEHUB_BOT_ID', 'LOBEHUB_WEBHOOK_SECRET', 'LITELLM_API_KEY'].filter((key) => !env[key]?.trim() || env[key] === 'replace-me');
   if (missing.length) throw new Error(`Missing required configuration: ${missing.join(', ')}. Copy .env.example to .env and fill in the values.`);
   return {
-    apiKey: env.LOBEHUB_API_KEY,
     litellmApiKey: env.LITELLM_API_KEY,
     agentId: env.LOBEHUB_TAROT_AGENT_ID?.trim() || 'agt_example',
+    botId: env.LOBEHUB_BOT_ID.trim(),
+    webhookSecret: env.LOBEHUB_WEBHOOK_SECRET.trim(),
+    webhookOwnerId: env.LOBEHUB_WEBHOOK_OWNER_ID?.trim() || 'demo-user',
     decisionModel: env.LITELLM_DECISION_MODEL?.trim() || 'gpt-6-luna',
     litellmBaseUrl: (env.LITELLM_BASE_URL?.trim() || 'https://llm.example.invalid').replace(/\/+$/, ''),
-    baseUrl: (env.LOBEHUB_BASE_URL?.trim() || 'https://chat.example.invalid').replace(/\/+$/, '')
+    baseUrl: (env.LOBEHUB_BASE_URL?.trim() || 'https://chat.example.invalid').replace(/\/+$/, ''),
+    pollIntervalMs: 250
   };
 }
 
@@ -82,14 +85,88 @@ async function decideSpread(question, config, fetchImpl, timeoutMs) {
   return spreadId;
 }
 
-async function createTopic(question, spread, config, fetchImpl, timeoutMs) {
-  const result = await apiRequest(`${config.baseUrl}/api/v1/topics`, config.apiKey, 'LobeHub', {
-    title: `${spread.name}: ${question.slice(0, 180)}`,
-    agentId: config.agentId
-  }, fetchImpl, timeoutMs);
-  const topicId = result?.data?.id;
-  if (typeof topicId !== 'string' || !topicId.trim()) throw new Error('LobeHub did not return a topic ID.');
-  return topicId;
+function webhookSignature(text, secret, timestamp) {
+  return `v1=${createHmac('sha256', secret).update(`${timestamp}.${text}`).digest('hex')}`;
+}
+
+function signedHeaders(text, config) {
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  return { 'x-lobehub-signature': webhookSignature(text, config.webhookSecret, timestamp), 'x-lobehub-timestamp': timestamp };
+}
+
+function isPlaceholder(text) { return !text?.trim() || text.trim() === '...'; }
+
+function replyText(value) {
+  if (typeof value?.reply === 'string') return value.reply;
+  if (typeof value?.content === 'string') return value.content;
+  if (typeof value?.result?.content === 'string') return value.result.content;
+  return '';
+}
+
+function historyMessages(body) {
+  if (Array.isArray(body)) return body;
+  if (Array.isArray(body?.messages)) return body.messages;
+  if (Array.isArray(body?.items)) return body.items;
+  if (Array.isArray(body?.data?.messages)) return body.data.messages;
+  if (Array.isArray(body?.data?.items)) return body.data.items;
+  if (Array.isArray(body?.data)) return body.data;
+  return [];
+}
+
+async function webhookRequest(url, method, body, config, fetchImpl, timeoutMs, signedText) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs);
+  try {
+    const headers = { ...(method === 'POST' ? { 'content-type': 'application/json' } : {}), ...signedHeaders(signedText, config) };
+    const response = await fetchImpl(url, { method, headers, ...(body === undefined ? {} : { body }), signal: controller.signal });
+    const raw = await response.text();
+    let data;
+    try { data = raw ? JSON.parse(raw) : {}; } catch { throw new Error(`LobeHub returned non-JSON (${response.status})`); }
+    if (!response.ok) throw new Error(data?.message || data?.error || `LobeHub request failed (${response.status})`);
+    return data;
+  } catch (error) {
+    if (controller.signal.aborted || error?.name === 'AbortError') throw new Error('LobeHub request timed out. Your draw is saved; retry the reading.');
+    throw error;
+  } finally { clearTimeout(timer); }
+}
+
+async function callTarotWebhook(input, readingInput, config, fetchImpl, timeoutMs) {
+  const conversationId = input.conversationId || input.topicId;
+  if (!conversationId) throw new Error('The reading conversation ID is missing. Start a new reading.');
+  const pathName = `/api/agent/webhooks/custom/${encodeURIComponent(config.botId)}`;
+  const payload = { type: 'message', message: {
+    id: randomUUID(), conversationId, isDirect: true, text: readingInput,
+    user: { id: config.webhookOwnerId }
+  } };
+  const rawBody = JSON.stringify(payload);
+  const immediate = await webhookRequest(`${config.baseUrl}${pathName}`, 'POST', rawBody, config, fetchImpl, timeoutMs, rawBody);
+  const immediateText = replyText(immediate);
+  if (!isPlaceholder(immediateText)) return immediateText;
+
+  const deadline = Date.now() + timeoutMs;
+  do {
+    const params = new URLSearchParams({ conversationId, isDirect: 'true' });
+    const search = `?${params.toString()}`;
+    const historyPath = `${pathName}/messages${search}`;
+    const history = await webhookRequest(`${config.baseUrl}${historyPath}`, 'GET', undefined, config, fetchImpl, Math.max(1, Math.min(timeoutMs, deadline - Date.now())), historyPath);
+    const messages = historyMessages(history);
+    const sentIndex = messages.findIndex((message) => message?.id === payload.message.id || message?.messageId === payload.message.id);
+    const candidates = sentIndex >= 0 ? messages.slice(sentIndex + 1) : messages;
+    for (let index = candidates.length - 1; index >= 0; index--) {
+      const message = candidates[index];
+      const role = String(message?.role || message?.sender || 'assistant').toLowerCase();
+      if (!['assistant', 'bot', 'agent'].includes(role) && message?.isBot !== true) continue;
+      const value = message?.text ?? message?.content;
+      const text = typeof value === 'string' ? value : Array.isArray(value)
+        ? value.map((part) => typeof part === 'string' ? part : typeof part?.text === 'string' ? part.text : '').filter(Boolean).join('\n')
+        : '';
+      if (isPlaceholder(text)) continue;
+      return text;
+    }
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(config.pollIntervalMs || 250, Math.max(0, deadline - Date.now()))));
+  } while (Date.now() < deadline);
+  throw new Error('Tarot agent did not return a reading before the request timed out. Your draw is saved; retry the reading.');
 }
 
 function drawCards(deck, spread, random = randomInt) {
@@ -125,19 +202,7 @@ async function interpretReading(input, deck, config, fetchImpl, timeoutMs) {
     question, spread: { name: spread.name, positions: spread.positions },
     cards: cards.map(({ position, card, orientation, meaning }) => ({ position, card, orientation, vanillaMeaning: meaning }))
   });
-  const response = await apiRequest(`${config.baseUrl}/api/v1/responses`, config.apiKey, 'LobeHub', {
-    model: config.agentId, input: readingInput, stream: false, tools: [], tool_choice: 'none',
-    metadata: input.topicId ? { topicId: input.topicId } : undefined
-  }, fetchImpl, timeoutMs);
-  if (response.status !== 'completed') throw new Error(response.error?.message || `Tarot agent did not complete the reading (${response.status || 'unknown status'}).`);
-  const text = response.output_text || response.output?.flatMap((item) => item.content || []).filter((item) => item.type === 'output_text').map((item) => item.text).join('\n') || '';
-  if (!text.trim()) throw new Error('Tarot agent returned an empty reading.');
-  if (input.topicId) {
-    await apiRequest(`${config.baseUrl}/api/v1/topics/${encodeURIComponent(input.topicId)}/threads`, config.apiKey, 'LobeHub', {
-      type: 'standalone', title: 'Tarot reading', message: { role: 'assistant', content: text }
-    }, fetchImpl, timeoutMs);
-  }
-  return text;
+  return callTarotWebhook(input, readingInput, config, fetchImpl, timeoutMs);
 }
 
 async function bodyJson(req) {
@@ -176,10 +241,9 @@ export function createServer({ env = process.env, fetchImpl = fetch, random = ra
           catch (error) { return json(res, 502, { error: error.message }); }
           const spread = getSpread(spreadId);
           const cards = drawCards(resolvedDeck, spread, random);
-          let topicId;
-          try { topicId = await createTopic(input.question.trim(), spread, resolvedConfig, fetchImpl, timeoutMs); }
-          catch (error) { return json(res, 502, { error: error.message, spreadId, cards }); }
-          const savedDraw = { question: input.question.trim(), spreadId, cards, topicId, topicUrl: `${resolvedConfig.baseUrl}/topic/${encodeURIComponent(topicId)}` };
+          const conversationId = randomUUID();
+          const topicId = conversationId;
+          const savedDraw = { question: input.question.trim(), spreadId, cards, conversationId, topicId, topicUrl: `${resolvedConfig.baseUrl}/topic/${encodeURIComponent(topicId)}` };
           try {
             const reading = await interpretReading(savedDraw, resolvedDeck, resolvedConfig, fetchImpl, timeoutMs);
             return json(res, 200, { ...savedDraw, spread: { name: spread.name, positions: spread.positions }, reading });
@@ -188,7 +252,8 @@ export function createServer({ env = process.env, fetchImpl = fetch, random = ra
           }
         }
         try {
-          if (typeof input?.topicId !== 'string' || !input.topicId.trim()) throw new Error('The reading topic ID is missing. Start a new reading.');
+          if (typeof (input?.conversationId || input?.topicId) !== 'string' || !(input.conversationId || input.topicId).trim()) throw new Error('The reading conversation ID is missing. Start a new reading.');
+          if (!input.conversationId) input.conversationId = input.topicId;
           const reading = await interpretReading(input, resolvedDeck, resolvedConfig, fetchImpl, timeoutMs);
           return json(res, 200, { reading });
         } catch (error) { return json(res, 502, { error: error.message }); }
