@@ -24,7 +24,7 @@ Open <http://127.0.0.1:3000>. The server binds only to `127.0.0.1`. Set `PORT` t
 | `LOBEHUB_BASE_URL` | No | `https://chat.example.invalid` | LobeHub origin and topic link origin. |
 | `LOBEHUB_WEBHOOK_OWNER_ID` | No | `demo-user` | User ID attached to the direct webhook message. |
 | `LITELLM_API_KEY` | Yes | — | LiteLLM bearer key allowed to call the decision model. |
-| `LITELLM_BASE_URL` | No | `https://llm.example.invalid` | LiteLLM origin; chat completions append `/v1/chat/completions`. |
+| `LITELLM_BASE_URL` | No | `https://llm.example.invalid` | LiteLLM origin; spread decisions append `/v1/decisions`. |
 | `LITELLM_DECISION_MODEL` | No | `gpt-6-luna` | LiteLLM model alias for spread selection. |
 | `PORT` | No | `3000` | Local HTTP port. |
 
@@ -35,7 +35,7 @@ Set both service URLs in .env to your own endpoints. Configure a LobeHub Custom 
 Every new draw gets a UUID `conversationId`, also returned as `topicId` and linked as `/topic/{id}`. The server POSTs a direct `type: "message"` payload to `/api/agent/webhooks/custom/{botId}` with the reading input as message text. It signs the exact serialized JSON body with HMAC-SHA256 over `${timestamp}.${rawBody}`, sending `x-lobehub-signature: v1={hex}` and `x-lobehub-timestamp`.
 
 If the webhook response contains a non-placeholder `reply`, `content`, or `result.content`, that is returned immediately. Otherwise the server polls `GET /api/agent/webhooks/custom/{botId}/messages?conversationId={id}&isDirect=true`; the signature covers the exact pathname plus query string, and uses the same two signature headers. It selects the latest assistant/bot message following the submitted message, ignoring empty and `...` placeholders. Retries reuse the saved `conversationId`/`topicId` and exact cards. History polling works without a public callback URL, though the bot/deployment must expose this signed history route and return the conversation's messages.
-LiteLLM uses the OpenAI-compatible `POST /v1/chat/completions` shape with `model`, `messages`, and strict JSON-schema `response_format`. Configure the model alias for your LiteLLM virtual key.
+Spread selection uses LiteLLM's `POST /v1/decisions` endpoint with `model`, the user's question in `input`, and a named `spread` choice question offering `daily`, `situation`, and `deepDive`. The server reads the matching choice from `answers` and rejects values outside those three spreads. Configure the model alias for your LiteLLM virtual key.
 
 ## Spreads and retries
 

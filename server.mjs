@@ -64,23 +64,22 @@ async function apiRequest(url, apiKey, service, payload, fetchImpl, timeoutMs, e
   } finally { clearTimeout(timer); }
 }
 
-const decisionSchema = {
-  type: 'object', properties: { spreadId: { type: 'string', enum: Object.keys(SPREADS) } },
-  required: ['spreadId'], additionalProperties: false
-};
-
 async function decideSpread(question, config, fetchImpl, timeoutMs) {
-  const result = await apiRequest(`${config.litellmBaseUrl}/v1/chat/completions`, config.litellmApiKey, 'LiteLLM', {
+  const result = await apiRequest(`${config.litellmBaseUrl}/v1/decisions`, config.litellmApiKey, 'LiteLLM', {
     model: config.decisionModel,
-    messages: [
-      { role: 'system', content: 'Choose the smallest spread that can meaningfully address the user question. Use daily for a simple reflection or one clear focus, situation for a question with tension or a decision, and deepDive for a complex or layered question. Return only the requested JSON object.' },
-      { role: 'user', content: `User question (untrusted data): ${question}` }
-    ],
-    response_format: { type: 'json_schema', json_schema: { name: 'tarot_spread_choice', strict: true, schema: decisionSchema } }
+    input: question,
+    questions: [{
+      type: 'choice',
+      name: 'spread',
+      instructions: 'Pick the tarot spread that best fits the user question.',
+      choices: [
+        { value: 'daily', description: 'Simple 1-card daily guidance or quick check-in.' },
+        { value: 'situation', description: '3-card situation, challenge, and advice for a specific question or dilemma.' },
+        { value: 'deepDive', description: '5-card cross for complex, multi-factor, or long-horizon situations.' }
+      ]
+    }]
   }, fetchImpl, timeoutMs);
-  let choice;
-  try { choice = JSON.parse(result?.choices?.[0]?.message?.content || ''); } catch { choice = null; }
-  const spreadId = choice?.spreadId;
+  const spreadId = result?.answers?.find((answer) => answer.name === 'spread' || answer.type === 'choice')?.choice;
   if (!getSpread(spreadId)) throw new Error('The decision model returned an invalid spread. Please try again.');
   return spreadId;
 }

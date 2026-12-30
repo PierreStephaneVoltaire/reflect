@@ -29,7 +29,7 @@ function verifySignature(text, headers) {
 }
 
 function spreadDecision(spreadId) {
-  return jsonResponse({ choices: [{ message: { content: JSON.stringify({ spreadId }) } }] });
+  return jsonResponse({ answers: [{ type: 'choice', name: 'spread', choice: spreadId, confidence: 0.99 }] });
 }
 
 test('defaults and environment config require webhook credentials and LiteLLM key', () => {
@@ -66,7 +66,7 @@ for (const [spreadId, count, expectedPositions] of [
     const calls = [];
     const fetchImpl = async (url, options) => {
       calls.push({ url, options });
-      if (url.endsWith('/v1/chat/completions')) return spreadDecision(spreadId);
+      if (url.endsWith('/v1/decisions')) return spreadDecision(spreadId);
       if (options.method === 'POST') {
         const payload = JSON.parse(options.body);
         verifySignature(options.body, new Headers(options.headers));
@@ -99,10 +99,21 @@ for (const [spreadId, count, expectedPositions] of [
       assert.equal(data.reading, 'A grounded reflection.');
       assert.equal(data.topicId, data.conversationId);
       assert.match(data.topicUrl, new RegExp(`/topic/${data.conversationId}$`));
-      assert.equal(calls[0].url, 'https://llm.test/v1/chat/completions');
+      assert.equal(calls[0].url, 'https://llm.test/v1/decisions');
       assert.equal(calls[0].options.headers.authorization, 'Bearer llm-test-key');
-      assert.equal(JSON.parse(calls[0].options.body).model, 'gpt-6-luna');
-      assert.equal(JSON.parse(calls[0].options.body).response_format.json_schema.schema.properties.spreadId.enum.length, 3);
+      assert.deepEqual(JSON.parse(calls[0].options.body), {
+        model: 'gpt-6-luna',
+        input: 'What should I pay attention to?',
+        questions: [{
+          type: 'choice', name: 'spread',
+          instructions: 'Pick the tarot spread that best fits the user question.',
+          choices: [
+            { value: 'daily', description: 'Simple 1-card daily guidance or quick check-in.' },
+            { value: 'situation', description: '3-card situation, challenge, and advice for a specific question or dilemma.' },
+            { value: 'deepDive', description: '5-card cross for complex, multi-factor, or long-horizon situations.' }
+          ]
+        }]
+      });
       assert.equal(calls[1].url, 'https://chat.example.invalid/api/agent/webhooks/custom/tarot-bot');
       assert.equal(calls[1].options.method, 'POST');
       assert.equal(calls[1].options.headers['content-type'], 'application/json');
@@ -116,7 +127,7 @@ for (const [spreadId, count, expectedPositions] of [
 test('immediate non-placeholder webhook reply skips history polling', async () => {
   let historyCalls = 0;
   await withServer({ fetchImpl: async (url, options) => {
-    if (url.endsWith('/v1/chat/completions')) return spreadDecision('daily');
+    if (url.endsWith('/v1/decisions')) return spreadDecision('daily');
     if (options.method === 'GET') historyCalls++;
     else { verifySignature(options.body, new Headers(options.headers)); }
     return options.method === 'GET' ? jsonResponse({ messages: [] }) : jsonResponse({ reply: 'Immediate reading.' });
@@ -131,7 +142,7 @@ test('each of the three spread choices receives a fresh conversation/topic', asy
   const topics = [];
   let choice = 0;
   await withServer({ fetchImpl: async (url, options) => {
-    if (url.endsWith('/v1/chat/completions')) return spreadDecision(['daily', 'situation', 'deepDive'][choice++]);
+    if (url.endsWith('/v1/decisions')) return spreadDecision(['daily', 'situation', 'deepDive'][choice++]);
     if (options.method === 'POST') {
       const payload = JSON.parse(options.body); topics.push(payload.message.conversationId);
       return jsonResponse({ reply: 'Reading.' });
@@ -148,7 +159,7 @@ test('each of the three spread choices receives a fresh conversation/topic', asy
 
 test('rejects invalid spread choice from decision model without webhook request', async () => {
   let calls = 0;
-  await withServer({ fetchImpl: async () => { calls++; return jsonResponse({ choices: [{ message: { content: '{"spreadId":"six-card"}' } }] }); } }, async (base) => {
+  await withServer({ fetchImpl: async () => { calls++; return jsonResponse({ answers: [{ type: 'choice', name: 'spread', choice: 'six-card' }] }); } }, async (base) => {
     const result = await post(base, '/api/reading', { question: 'Help me reflect' });
     assert.equal(result.status, 502);
     assert.match(result.data.error, /invalid spread/i);
@@ -160,7 +171,7 @@ test('retry preserves exact card draw and conversation/topic identity', async ()
   const posts = [];
   let webhookAttempt = 0;
   const fetchImpl = async (url, options) => {
-    if (url.endsWith('/v1/chat/completions')) return spreadDecision('situation');
+    if (url.endsWith('/v1/decisions')) return spreadDecision('situation');
     if (options.method === 'POST') {
       const payload = JSON.parse(options.body); posts.push(payload);
       if (webhookAttempt++ === 0) return jsonResponse({ status: 'queued', reply: '...' });
@@ -185,7 +196,7 @@ test('retry preserves exact card draw and conversation/topic identity', async ()
 });
 
 test('upstream webhook errors are surfaced', async () => {
-  await withServer({ fetchImpl: async (url) => url.endsWith('/v1/chat/completions') ? spreadDecision('daily') : jsonResponse({ error: 'scope denied' }, 403) }, async (base) => {
+  await withServer({ fetchImpl: async (url) => url.endsWith('/v1/decisions') ? spreadDecision('daily') : jsonResponse({ error: 'scope denied' }, 403) }, async (base) => {
     const result = await post(base, '/api/reading', { question: 'Will this work?' });
     assert.equal(result.status, 200);
     assert.match(result.data.interpretationError, /scope denied/);
