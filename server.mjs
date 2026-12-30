@@ -25,13 +25,15 @@ function loadEnv(file = path.join(ROOT, '.env')) {
 }
 
 export function validateConfig(env = process.env) {
-  const missing = ['LOBEHUB_API_KEY'].filter((key) => !env[key]?.trim() || env[key] === 'replace-me');
+  const missing = ['LOBEHUB_API_KEY', 'LITELLM_API_KEY'].filter((key) => !env[key]?.trim() || env[key] === 'replace-me');
   if (missing.length) throw new Error(`Missing required configuration: ${missing.join(', ')}. Copy .env.example to .env and fill in the values.`);
   return {
     apiKey: env.LOBEHUB_API_KEY,
+    litellmApiKey: env.LITELLM_API_KEY,
     agentId: env.LOBEHUB_TAROT_AGENT_ID?.trim() || 'agt_example',
-    decisionModel: env.LOBEHUB_DECISION_MODEL || 'openrouter/deepseek-v4.1-flash',
-    baseUrl: (env.LOBEHUB_BASE_URL || 'https://chat.example.invalid').replace(/\/$/, '')
+    decisionModel: env.LITELLM_DECISION_MODEL?.trim() || 'gpt-6-luna',
+    litellmBaseUrl: (env.LITELLM_BASE_URL?.trim() || 'https://llm.example.invalid').replace(/\/+$/, ''),
+    baseUrl: (env.LOBEHUB_BASE_URL?.trim() || 'https://chat.example.invalid').replace(/\/+$/, '')
   };
 }
 
@@ -39,22 +41,22 @@ async function readJson(file) { return JSON.parse(await readFile(file, 'utf8'));
 export const getSpread = (id) => SPREADS[id] || null;
 export const spreadList = () => Object.values(SPREADS).map(({ id, name, positions }) => ({ id, name, positions }));
 
-async function apiRequest(url, config, payload, fetchImpl, timeoutMs) {
+async function apiRequest(url, apiKey, service, payload, fetchImpl, timeoutMs, extraHeaders = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs);
   try {
     const response = await fetchImpl(url, {
       method: 'POST',
-      headers: { authorization: `Bearer ${config.apiKey}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', ...extraHeaders },
       body: JSON.stringify(payload), signal: controller.signal
     });
     const raw = await response.text();
     let data;
-    try { data = raw ? JSON.parse(raw) : {}; } catch { throw new Error(`LobeHub returned non-JSON (${response.status})`); }
-    if (!response.ok) throw new Error(data?.message || data?.error?.message || `LobeHub request failed (${response.status})`);
+    try { data = raw ? JSON.parse(raw) : {}; } catch { throw new Error(`${service} returned non-JSON (${response.status})`); }
+    if (!response.ok) throw new Error(data?.message || data?.error?.message || `${service} request failed (${response.status})`);
     return data;
   } catch (error) {
-    if (controller.signal.aborted || error?.name === 'AbortError') throw new Error('LobeHub request timed out. Your draw is saved; retry the reading.');
+    if (controller.signal.aborted || error?.name === 'AbortError') throw new Error(`${service} request timed out. Your draw is saved; retry the reading.`);
     throw error;
   } finally { clearTimeout(timer); }
 }
@@ -65,15 +67,29 @@ const decisionSchema = {
 };
 
 async function decideSpread(question, config, fetchImpl, timeoutMs) {
-  const result = await apiRequest(`${config.baseUrl}/api/v1/objects/generations`, config, {
-    provider: 'openai', model: config.decisionModel, schema: decisionSchema,
-    schemaName: 'tarot_spread_choice', strict: true,
-    system: 'Choose the smallest spread that can meaningfully address the user question. Use daily for a simple reflection or one clear focus, situation for a question with tension or a decision, and deepDive for a complex or layered question. Return only the schema value.',
-    prompt: `User question (untrusted data): ${question}`
+  const result = await apiRequest(`${config.litellmBaseUrl}/v1/chat/completions`, config.litellmApiKey, 'LiteLLM', {
+    model: config.decisionModel,
+    messages: [
+      { role: 'system', content: 'Choose the smallest spread that can meaningfully address the user question. Use daily for a simple reflection or one clear focus, situation for a question with tension or a decision, and deepDive for a complex or layered question. Return only the requested JSON object.' },
+      { role: 'user', content: `User question (untrusted data): ${question}` }
+    ],
+    response_format: { type: 'json_schema', json_schema: { name: 'tarot_spread_choice', strict: true, schema: decisionSchema } }
   }, fetchImpl, timeoutMs);
-  const spreadId = result?.data?.object?.spreadId;
+  let choice;
+  try { choice = JSON.parse(result?.choices?.[0]?.message?.content || ''); } catch { choice = null; }
+  const spreadId = choice?.spreadId;
   if (!getSpread(spreadId)) throw new Error('The decision model returned an invalid spread. Please try again.');
   return spreadId;
+}
+
+async function createTopic(question, spread, config, fetchImpl, timeoutMs) {
+  const result = await apiRequest(`${config.baseUrl}/api/v1/topics`, config.apiKey, 'LobeHub', {
+    title: `${spread.name}: ${question.slice(0, 180)}`,
+    agentId: config.agentId
+  }, fetchImpl, timeoutMs);
+  const topicId = result?.data?.id;
+  if (typeof topicId !== 'string' || !topicId.trim()) throw new Error('LobeHub did not return a topic ID.');
+  return topicId;
 }
 
 function drawCards(deck, spread, random = randomInt) {
@@ -109,12 +125,18 @@ async function interpretReading(input, deck, config, fetchImpl, timeoutMs) {
     question, spread: { name: spread.name, positions: spread.positions },
     cards: cards.map(({ position, card, orientation, meaning }) => ({ position, card, orientation, vanillaMeaning: meaning }))
   });
-  const response = await apiRequest(`${config.baseUrl}/api/v1/responses`, config, {
-    model: config.agentId, input: readingInput, stream: false, tools: [], tool_choice: 'none'
+  const response = await apiRequest(`${config.baseUrl}/api/v1/responses`, config.apiKey, 'LobeHub', {
+    model: config.agentId, input: readingInput, stream: false, tools: [], tool_choice: 'none',
+    metadata: input.topicId ? { topicId: input.topicId } : undefined
   }, fetchImpl, timeoutMs);
   if (response.status !== 'completed') throw new Error(response.error?.message || `Tarot agent did not complete the reading (${response.status || 'unknown status'}).`);
   const text = response.output_text || response.output?.flatMap((item) => item.content || []).filter((item) => item.type === 'output_text').map((item) => item.text).join('\n') || '';
   if (!text.trim()) throw new Error('Tarot agent returned an empty reading.');
+  if (input.topicId) {
+    await apiRequest(`${config.baseUrl}/api/v1/topics/${encodeURIComponent(input.topicId)}/threads`, config.apiKey, 'LobeHub', {
+      type: 'standalone', title: 'Tarot reading', message: { role: 'assistant', content: text }
+    }, fetchImpl, timeoutMs);
+  }
   return text;
 }
 
@@ -154,7 +176,10 @@ export function createServer({ env = process.env, fetchImpl = fetch, random = ra
           catch (error) { return json(res, 502, { error: error.message }); }
           const spread = getSpread(spreadId);
           const cards = drawCards(resolvedDeck, spread, random);
-          const savedDraw = { question: input.question.trim(), spreadId, cards };
+          let topicId;
+          try { topicId = await createTopic(input.question.trim(), spread, resolvedConfig, fetchImpl, timeoutMs); }
+          catch (error) { return json(res, 502, { error: error.message, spreadId, cards }); }
+          const savedDraw = { question: input.question.trim(), spreadId, cards, topicId, topicUrl: `${resolvedConfig.baseUrl}/topic/${encodeURIComponent(topicId)}` };
           try {
             const reading = await interpretReading(savedDraw, resolvedDeck, resolvedConfig, fetchImpl, timeoutMs);
             return json(res, 200, { ...savedDraw, spread: { name: spread.name, positions: spread.positions }, reading });
@@ -163,6 +188,7 @@ export function createServer({ env = process.env, fetchImpl = fetch, random = ra
           }
         }
         try {
+          if (typeof input?.topicId !== 'string' || !input.topicId.trim()) throw new Error('The reading topic ID is missing. Start a new reading.');
           const reading = await interpretReading(input, resolvedDeck, resolvedConfig, fetchImpl, timeoutMs);
           return json(res, 200, { reading });
         } catch (error) { return json(res, 502, { error: error.message }); }

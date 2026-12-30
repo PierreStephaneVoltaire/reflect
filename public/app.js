@@ -29,6 +29,23 @@ function render(draw) {
   heading.append(element('p', 'eyebrow', draw.spread.name.toUpperCase()));
   heading.append(element('h2', '', 'Your cards'));
   result.append(heading, element('p', 'question-repeat', `“${draw.question}”`));
+  if (draw.topicId) {
+    const topicRow = element('p', 'topic-link');
+    topicRow.append(element('span', '', `Reading topic: ${draw.topicId} `));
+    if (typeof draw.topicUrl === 'string') {
+      try {
+        const url = new URL(draw.topicUrl, window.location.origin);
+        if (['https:', 'http:'].includes(url.protocol)) {
+          const link = element('a', '', 'Open in LobeHub');
+          link.href = url.href;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          topicRow.append(link);
+        }
+      } catch { /* Hide invalid topic URLs; the ID remains visible as text. */ }
+    }
+    result.append(topicRow);
+  }
   const grid = element('div', 'draw-grid');
   for (const card of draw.cards) {
     const item = element('article', 'draw-card');
@@ -80,7 +97,7 @@ async function retryInterpretation() {
   if (retryButton) retryButton.disabled = true;
   statusLine.textContent = 'Asking for an interpretation of the same cards…';
   try {
-    const data = await postJson('/api/interpret', { question: savedDraw.question, spreadId: savedDraw.spreadId, cards: savedDraw.cards });
+    const data = await postJson('/api/interpret', { question: savedDraw.question, spreadId: savedDraw.spreadId, cards: savedDraw.cards, topicId: savedDraw.topicId });
     savedDraw = { ...savedDraw, reading: data.reading, interpretationError: null };
     render(savedDraw);
     statusLine.textContent = 'Your reading is ready.';
