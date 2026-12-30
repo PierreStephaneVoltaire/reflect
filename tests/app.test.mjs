@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, validateConfig } from '../server.mjs';
 
@@ -76,6 +76,7 @@ for (const [spreadId, count, expectedPositions] of [
         assert.match(payload.message.conversationId, /^[0-9a-f-]{36}$/i);
         assert.equal(typeof payload.message.id, 'string');
         assert.match(payload.message.text, /vanillaMeaning/);
+        assert.match(JSON.parse(payload.message.text).instruction, /^You are a tarot reader\./);
         return jsonResponse({ status: 'queued', reply: '...' }, 202);
       }
       const parsed = new URL(url);
@@ -98,7 +99,7 @@ for (const [spreadId, count, expectedPositions] of [
       assert.equal(new Set(data.cards.map((card) => card.card)).size, count);
       assert.equal(data.reading, 'A grounded reflection.');
       assert.equal(data.topicId, data.conversationId);
-      assert.match(data.topicUrl, new RegExp(`/topic/${data.conversationId}$`));
+      assert.equal('topicUrl' in data, false);
       assert.equal(calls[0].url, 'https://llm.test/v1/decisions');
       assert.equal(calls[0].options.headers.authorization, 'Bearer llm-test-key');
       assert.deepEqual(JSON.parse(calls[0].options.body), {
@@ -190,6 +191,17 @@ test('retry preserves exact card draw and conversation/topic identity', async ()
     assert.equal(retry.data.reading, 'Retry worked with the same cards.');
     assert.deepEqual(posts[0].message.conversationId, posts[1].message.conversationId);
     assert.deepEqual(JSON.parse(posts[0].message.text).cards, JSON.parse(posts[1].message.text).cards);
+    for (const post of posts) {
+      const { instruction } = JSON.parse(post.message.text);
+      assert.match(instruction, /They draw their own conclusion/);
+      assert.match(instruction, /blocked, excessive, inward or misdirected/);
+      assert.match(instruction, /position and order/);
+      assert.match(instruction, /Do not give a verdict or tell them what to do/);
+      assert.match(instruction, /No disclaimers, generic self-help or coaching/);
+      assert.match(instruction, /short for one card, longer for five/);
+      assert.match(instruction, /Example of the approach only, not wording to reuse/);
+      assert.doesNotMatch(instruction, /Not yet|3 sentences|medical, legal|Commit to one answer|Judgement upright/i);
+    }
     assert.deepEqual(saved.cards, first.data.cards);
     assert.equal(saved.topicId, saved.conversationId);
   });
@@ -200,5 +212,38 @@ test('upstream webhook errors are surfaced', async () => {
     const result = await post(base, '/api/reading', { question: 'Will this work?' });
     assert.equal(result.status, 200);
     assert.match(result.data.interpretationError, /scope denied/);
+  });
+});
+
+test('every card has a distinct local JPEG', async () => {
+  await withServer({}, async base => {
+    const hashes = new Set();
+    for (const { name } of deck) {
+      const slug = name.toLowerCase().replaceAll(' ', '-');
+      const response = await fetch(`${base}/cards/${slug}.jpg`);
+      assert.equal(response.headers.get('content-type'), 'image/jpeg', name);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      assert.equal(bytes.readUInt16BE(), 0xffd8, name);
+      hashes.add(createHash('sha256').update(bytes).digest('hex'));
+    }
+    assert.equal(hashes.size, 78);
+  });
+});
+
+test('draw returns the spread before interpretation and preserves it on the webhook', async () => {
+  let calls = 0;
+  await withServer({ fetchImpl: async (url, options) => {
+    calls++;
+    if (url.endsWith('/v1/decisions')) return spreadDecision('deepDive');
+    const prompt = JSON.parse(JSON.parse(options.body).message.text);
+    assert.match(prompt.instruction, /tarot reader/);
+    assert.equal(prompt.cards.length, 5);
+    return jsonResponse({ reply: 'Reading' });
+  } }, async base => {
+    const { data } = await post(base, '/api/draw', { question: 'What might change?' });
+    assert.equal(calls, 1);
+    assert.equal(data.cards.length, 5);
+    assert.equal((await post(base, '/api/interpret', data)).data.reading, 'Reading');
+    assert.equal(calls, 2);
   });
 });

@@ -198,6 +198,20 @@ function validateDraw(input, deck) {
 async function interpretReading(input, deck, config, fetchImpl, timeoutMs) {
   const { question, spread, cards } = validateDraw(input, deck);
   const readingInput = JSON.stringify({
+    instruction: `You are a tarot reader. Help the person interpret their cards in the context of their question. They draw their own conclusion.
+
+- Offer one or more plausible ways the cards could apply to their specific situation.
+- Show how orientation changes the meaning. A reversed card can mean blocked, excessive, inward or misdirected energy. It does not automatically mean "no".
+- With several cards, explain how position and order affect each one, then how they relate: what reinforces, what pulls against what.
+- Be concrete about the situation asked about. The topic can be anything.
+- Do not give a verdict or tell them what to do.
+- No disclaimers, generic self-help or coaching.
+- Use natural, plain language. Length follows the spread: short for one card, longer for five.
+
+Example of the approach only, not wording to reuse
+Question: should i squat in today's workout
+Card: Queen of Swords, reversed
+Reading: Reversed, the Queen's clear judgment gets clouded. That could be your inner critic pushing you to prove something with the weight, so be honest about your load selection. It could also be that you're talking yourself out of squatting because you expect it to go badly. Which one sounds more like today?`,
     question, spread: { name: spread.name, positions: spread.positions },
     cards: cards.map(({ position, card, orientation, meaning }) => ({ position, card, orientation, vanillaMeaning: meaning }))
   });
@@ -218,7 +232,7 @@ function json(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8' };
+const mime = { '.jpg': 'image/jpeg', '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8' };
 
 export function createServer({ env = process.env, fetchImpl = fetch, random = randomInt, timeoutMs = 45000, config, deck } = {}) {
   loadEnv();
@@ -228,12 +242,12 @@ export function createServer({ env = process.env, fetchImpl = fetch, random = ra
     try {
       const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
       if (req.method === 'GET' && pathname === '/api/spreads') return json(res, 200, { spreads: spreadList() });
-      if (req.method === 'POST' && ['/api/reading', '/api/interpret'].includes(pathname)) {
+      if (req.method === 'POST' && ['/api/draw', '/api/reading', '/api/interpret'].includes(pathname)) {
         const input = await bodyJson(req);
         try { resolvedConfig ||= validateConfig(env); }
         catch (error) { return json(res, 503, { error: error.message }); }
         resolvedDeck ||= await readJson(path.join(ROOT, 'deck.json'));
-        if (pathname === '/api/reading') {
+        if (pathname !== '/api/interpret') {
           if (typeof input?.question !== 'string' || !input.question.trim() || input.question.length > 3000) return json(res, 400, { error: 'Enter a question up to 3,000 characters.' });
           let spreadId;
           try { spreadId = await decideSpread(input.question.trim(), resolvedConfig, fetchImpl, timeoutMs); }
@@ -242,7 +256,8 @@ export function createServer({ env = process.env, fetchImpl = fetch, random = ra
           const cards = drawCards(resolvedDeck, spread, random);
           const conversationId = randomUUID();
           const topicId = conversationId;
-          const savedDraw = { question: input.question.trim(), spreadId, cards, conversationId, topicId, topicUrl: `${resolvedConfig.baseUrl}/topic/${encodeURIComponent(topicId)}` };
+          const savedDraw = { question: input.question.trim(), spreadId, cards, conversationId, topicId };
+          if (pathname === '/api/draw') return json(res, 200, savedDraw);
           try {
             const reading = await interpretReading(savedDraw, resolvedDeck, resolvedConfig, fetchImpl, timeoutMs);
             return json(res, 200, { ...savedDraw, spread: { name: spread.name, positions: spread.positions }, reading });

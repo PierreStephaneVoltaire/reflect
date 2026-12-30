@@ -3,37 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5efe3">
-  <title>Marigold — a daily tarot reading</title>
+  <title>Daily Tarot</title>
   <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
 </head>
 <body>
-  <main class="page-shell">
-    <header class="masthead">
-      <a class="wordmark" href="/" aria-label="Marigold home"><span class="sunmark" aria-hidden="true">✳</span> MARIGOLD</a>
-      <span class="masthead-note">A quiet moment with the cards</span>
-    </header>
-
-    <section class="intro" aria-labelledby="page-title">
-      <p class="eyebrow">YOUR DAILY READING</p>
-      <h1 id="page-title">Bring a question.<br><em>Make room for perspective.</em></h1>
-      <p class="lede">A fresh pull for whatever is on your mind. The cards offer a lens, not a fixed prediction.</p>
-    </section>
-
-    <form id="reading-form" class="question-card">
-      <label for="question">What would you like to reflect on?</label>
-      <textarea id="question" name="question" maxlength="3000" rows="3" placeholder="Write your question in your own words…" required></textarea>
-      <div class="form-footer">
-        <span id="char-count" class="char-count">0 / 3000</span>
-        <button id="draw-button" type="submit"><span>Draw my cards</span><span aria-hidden="true">↗</span></button>
+  <main>
+    <form>
+      <div class="deck"><img src="/back.jpg" alt="Face-down deck"></div>
+      <div class="question">
+        <textarea name="question" aria-label="Your question" placeholder="Your question" maxlength="3000" rows="2" required></textarea>
+        <button>Draw</button>
       </div>
     </form>
-
-    <p id="status" class="status" role="status" aria-live="polite"></p>
-    <section id="result" class="result" aria-live="polite" aria-label="Your tarot reading" hidden></section>
-
-    <footer class="footer"><span>Take what resonates. Leave what doesn’t.</span><span>Rider–Waite–Smith inspired · Marigold meanings</span></footer>
+    <section id="spread" hidden></section>
+    <p id="reading" hidden></p>
+    <div id="error" hidden><p role="alert"></p><button id="retry">Retry</button></div>
+    <button id="reset" hidden>New question</button>
   </main>
-  <script src="/app.js" defer></script>
 </body>
 </html>

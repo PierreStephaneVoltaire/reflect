@@ -1,1 +1,107 @@
-:root{color-scheme:light;--ink:#24352d;--muted:#718078;--paper:#f5efe3;--card:#fffdf8;--green:#315640;--gold:#c98c42;--line:#e6dfd1}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 0%,#fbf8f0 0,#f5efe3 55%,#eee6d8 100%);color:var(--ink);font-family:'DM Sans',sans-serif;min-height:100vh}.page-shell{width:min(100% - 40px,760px);margin:0 auto}.masthead{height:76px;border-bottom:1px solid rgba(104,119,105,.2);display:flex;align-items:center;justify-content:space-between}.wordmark{font-size:13px;letter-spacing:.2em;font-weight:700;color:var(--green);text-decoration:none;display:flex;align-items:center;gap:9px}.sunmark{font-size:19px;color:var(--gold)}.masthead-note,.footer{font-size:11px;letter-spacing:.04em;color:var(--muted)}.intro{text-align:center;padding:65px 16px 35px}.eyebrow{font-size:10px;letter-spacing:.22em;font-weight:700;color:#a56f32;margin:0 0 18px}h1{font-family:'Playfair Display',Georgia,serif;font-size:clamp(37px,7vw,58px);line-height:1.12;letter-spacing:-.025em;font-weight:500;margin:0}h1 em{color:#56735d;font-weight:500}.lede{font-size:14px;color:#68776c;line-height:1.7;max-width:430px;margin:20px auto 0}.question-card{background:var(--card);border:1px solid var(--line);border-radius:15px;padding:23px 25px 18px;box-shadow:0 12px 34px rgba(62,72,53,.055)}.question-card label{display:block;font-size:13px;font-weight:600;margin:0 0 12px}.question-card textarea{display:block;width:100%;resize:vertical;min-height:89px;padding:13px 14px;border:1px solid #e6e4dc;border-radius:9px;background:#fffefa;color:var(--ink);font:14px/1.55 'DM Sans',sans-serif;outline:none}.question-card textarea:focus{border-color:#839c83;box-shadow:0 0 0 3px rgba(90,125,93,.1)}textarea::placeholder{color:#a5aaa2}.form-footer{display:flex;align-items:center;justify-content:space-between;margin-top:14px}.char-count{font-size:11px;color:#92988f}button{border:0;border-radius:7px;background:var(--green);color:white;padding:12px 16px;font:600 12px 'DM Sans',sans-serif;display:flex;align-items:center;gap:15px;cursor:pointer;transition:background .15s,transform .15s}button:hover{background:#203e2d;transform:translateY(-1px)}button:disabled{opacity:.55;cursor:wait;transform:none}.status{text-align:center;min-height:24px;font-size:12px;color:#8a6538;margin:15px 0}.result{padding:4px 0 38px}.spread-heading{text-align:center;margin:4px 0 18px}.spread-heading .eyebrow{margin-bottom:7px}.spread-heading h2{font:500 27px 'Playfair Display',Georgia,serif;margin:0}.draw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.draw-card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 15px 17px;min-height:175px;box-shadow:0 8px 24px rgba(62,72,53,.04)}.card-position{font-size:9px;letter-spacing:.16em;text-transform:uppercase;color:#a56f32;font-weight:700;margin:0 0 15px}.card-glyph{font-size:22px;color:#b88b4c;margin:0 0 5px}.card-name{font:500 20px 'Playfair Display',Georgia,serif;margin:0 0 3px}.orientation{font-size:10px;text-transform:uppercase;letter-spacing:.13em;color:#758379;margin:0 0 11px}.card-meaning{font-size:12px;line-height:1.65;color:#56665b;margin:0}.reading-panel{background:#edf0e7;border-radius:12px;margin-top:16px;padding:22px 24px}.reading-panel h3{font:500 22px 'Playfair Display',Georgia,serif;margin:0 0 10px}.reading-text{white-space:pre-wrap;font-size:13px;line-height:1.85;color:#3f5246;margin:0}.retry-row{display:flex;align-items:center;justify-content:space-between;gap:16px;background:#fbf0df;border:1px solid #eddfca;border-radius:10px;padding:14px 16px;margin-top:15px}.retry-row p{font-size:12px;line-height:1.5;color:#735b3e;margin:0}.retry-row button{flex-shrink:0;padding:10px 13px;background:#876237}.footer{display:flex;justify-content:space-between;gap:15px;border-top:1px solid rgba(104,119,105,.2);padding:18px 0 24px;font-size:10px}.question-repeat{font:italic 14px 'Playfair Display',Georgia,serif;color:#536456;margin:3px 0 18px;text-align:center}@media(max-width:520px){.page-shell{width:min(100% - 28px,760px)}.masthead{height:64px}.masthead-note{font-size:10px}.intro{padding:49px 6px 28px}.question-card{padding:19px 17px 15px}.footer{flex-direction:column;align-items:center;text-align:center}.draw-grid{grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:9px}.draw-card{padding:15px 12px}.retry-row{align-items:flex-start;flex-direction:column}}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  margin: 0;
+  background: radial-gradient(ellipse at 50% 32%, #22213b, #111122 58%, #0b0b16);
+  color: #f7f0e3;
+  font: 16px/1.5 system-ui, sans-serif;
+  --gold: #d5b779;
+}
+body::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  background: url("data:image/svg+xml,%3Csvg width='170' height='170' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Cpath fill='%23fff' filter='url(%23n)' d='M0 0h170v170H0z'/%3E%3C/svg%3E");
+  opacity: .045;
+  pointer-events: none;
+}
+body { position: relative }
+main, form, #error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 32px;
+}
+main { min-height: 100svh; padding: 42px 18px; text-align: center; overflow: clip }
+form { width: min(100%, 540px); gap: 54px }
+.deck { width: min(270px, 30svh, 63vw); position: relative; isolation: isolate }
+.deck::before, .deck::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 4%;
+  background: url('/back.jpg') center/cover;
+  box-shadow: 0 2px 4px #000b, 0 18px 36px #0006;
+  z-index: -1;
+  transform: rotate(-7deg) translate(-4%, 1%);
+}
+.deck::after { transform: rotate(5deg) translate(3%, 1%) }
+img { display: block; width: 100%; border-radius: 4%; box-shadow: 0 6px 18px #0008 }
+.question {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  background: #0c0c19bf;
+  border: 1px solid #d5b77966;
+  padding: 8px;
+  border-radius: 12px;
+}
+.question:focus-within { border-color: var(--gold) }
+textarea {
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  padding: 10px;
+  flex: 1;
+  min-width: 0;
+  field-sizing: content;
+  max-height: 160px;
+}
+textarea::placeholder { color: #bcb8b7 }
+button {
+  background: transparent;
+  color: var(--gold);
+  border: 1px solid var(--gold);
+  padding: 11px 26px;
+  font: 600 16px system-ui, sans-serif;
+  border-radius: 7px;
+  cursor: pointer;
+}
+form button, button:hover { background: var(--gold); color: #10101f }
+button:disabled { opacity: .55; cursor: wait }
+#spread { display: grid; grid-auto-flow: column; gap: 32px clamp(22px,4vw,66px); justify-content: center; width: 100% }
+article { width: min(28vw, 290px); perspective: 1300px }
+article:only-child { width: min(34svh, 330px, 82vw) }
+.cross article { width: min(27vw, 226px) }
+.cross { grid-template-columns: repeat(3, auto) }
+.cross article:first-child { grid-area: 1 / 2 }
+.cross article:nth-child(2) { grid-area: 2 / 1 }
+.cross article:nth-child(3) { grid-area: 2 / 2 }
+.cross article:nth-child(4) { grid-area: 2 / 3 }
+.cross article:last-child { grid-area: 3 / 2 }
+article div { position: relative; aspect-ratio: 600/1035; transform-style: preserve-3d }
+article img { position: absolute; inset: 0; height: 100%; backface-visibility: hidden }
+article img:last-child, .revealed div { transform: rotateY(180deg) }
+article img.reversed { transform: rotateY(180deg) rotate(180deg) }
+article section { margin-top: 18px; visibility: hidden }
+.revealed section { visibility: visible }
+p, h2 { margin: 0; overflow-wrap: anywhere }
+article p:first-child, em { color: var(--gold); font: 500 14px system-ui, sans-serif }
+h2 { font: 400 26px/1.2 Georgia, serif; margin-top: 5px }
+article p:last-child { margin-top: 10px; font-size: 15px; text-wrap: pretty }
+#reading { max-width: 660px; text-align: left; line-height: 1.7; white-space: pre-wrap }
+#error { gap: 12px }
+@media (max-width: 730px) {
+  #spread { display: flex; flex-direction: column; align-items: center; gap: 40px }
+  article, .cross article, article:only-child { width: min(73vw, 300px) }
+  main { padding-block: 28px }
+  form button { padding-inline: 18px }
+}
+@media (prefers-reduced-motion: reduce) {
+  article, article div { animation: none }
+}

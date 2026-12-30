@@ -1,109 +1,114 @@
-const form = document.querySelector('#reading-form');
-const questionField = document.querySelector('#question');
-const counter = document.querySelector('#char-count');
-const button = document.querySelector('#draw-button');
-const statusLine = document.querySelector('#status');
-const result = document.querySelector('#result');
-let savedDraw = null;
+const form = document.querySelector('form');
+const field = form.elements.question;
+const spread = document.querySelector('#spread');
+const reading = document.querySelector('#reading');
+const error = document.querySelector('#error');
+const reset = document.querySelector('#reset');
+const retry = document.querySelector('#retry');
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+let draw;
 
-questionField.addEventListener('input', () => { counter.textContent = `${questionField.value.length} / 3000`; });
-
-async function postJson(path, payload) {
-  const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
-  return data;
+async function post(path, payload) {
+  const response = await fetch(path, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!response.ok) throw new Error();
+  return response.json();
 }
 
-function element(tag, className, content) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (content !== undefined) node.textContent = content;
-  return node;
+function node(tag, text) {
+  const el = document.createElement(tag);
+  if (text) el.textContent = text;
+  return el;
 }
 
-function render(draw) {
-  result.replaceChildren();
-  result.hidden = false;
-  const heading = element('div', 'spread-heading');
-  heading.append(element('p', 'eyebrow', draw.spread.name.toUpperCase()));
-  heading.append(element('h2', '', 'Your cards'));
-  result.append(heading, element('p', 'question-repeat', `“${draw.question}”`));
-  if (draw.topicId) {
-    const topicRow = element('p', 'topic-link');
-    topicRow.append(element('span', '', `Reading topic: ${draw.topicId} `));
-    if (typeof draw.topicUrl === 'string') {
-      try {
-        const url = new URL(draw.topicUrl, window.location.origin);
-        if (['https:', 'http:'].includes(url.protocol)) {
-          const link = element('a', '', 'Open in LobeHub');
-          link.href = url.href;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          topicRow.append(link);
-        }
-      } catch { /* Hide invalid topic URLs; the ID remains visible as text. */ }
+function cardView({ card, position, orientation, meaning }) {
+  const article = node('article');
+  const frame = node('div');
+  const back = node('img');
+  back.src = '/back.jpg';
+  back.alt = '';
+  const face = node('img');
+  face.src = '/cards/' + card.toLowerCase().replaceAll(' ', '-') + '.jpg';
+  face.alt = card;
+  frame.append(back, face);
+  const caption = node('section');
+  caption.append(node('p', position), node('h2', card));
+  if (orientation === 'reversed') {
+    face.className = 'reversed';
+    caption.append(node('em', 'Reversed'));
+  }
+  caption.append(node('p', meaning));
+  article.append(frame, caption);
+  return article;
+}
+
+async function deal() {
+  const cards = draw.cards.map(cardView);
+  spread.replaceChildren(...cards);
+  spread.hidden = false;
+  spread.className = cards.length === 5 ? 'cross' : '';
+  const loaded = [...spread.querySelectorAll('img')].map(img => img.decode());
+  if (!reduced.matches) {
+    cards.forEach((card, i) => {
+      const box = card.getBoundingClientRect();
+      const x = innerWidth / 2 - box.x - box.width / 2;
+      loaded.push(card.animate([
+        { transform: 'translate(' + x + 'px,-60px) rotate(-8deg)', opacity: 0 },
+        { transform: 'none', opacity: 1 }
+      ], { duration: 360, delay: i * 150, fill: 'backwards', easing: 'ease-out' }).finished);
+    });
+  }
+  await Promise.all(loaded);
+  for (const card of cards) {
+    const frame = card.firstChild;
+    if (!reduced.matches) {
+      await frame.animate([{ transform: 'rotateY(0)' }, { transform: 'rotateY(180deg)' }],
+        { duration: 440, easing: 'ease-in-out' }).finished;
     }
-    result.append(topicRow);
-  }
-  const grid = element('div', 'draw-grid');
-  for (const card of draw.cards) {
-    const item = element('article', 'draw-card');
-    item.append(element('p', 'card-position', card.position));
-    item.append(element('p', 'card-glyph', '✳'));
-    item.append(element('h3', 'card-name', card.card));
-    item.append(element('p', 'orientation', card.orientation));
-    item.append(element('p', 'card-meaning', card.meaning));
-    grid.append(item);
-  }
-  result.append(grid);
-  if (draw.reading) {
-    const panel = element('section', 'reading-panel');
-    panel.append(element('h3', '', 'A reading for your question'));
-    panel.append(element('p', 'reading-text', draw.reading));
-    result.append(panel);
-  } else {
-    const retry = element('div', 'retry-row');
-    retry.append(element('p', '', draw.interpretationError || 'Your cards are ready. The interpretation can be retried with this same draw.'));
-    const retryButton = element('button', '', 'Retry interpretation');
-    retryButton.type = 'button';
-    retryButton.addEventListener('click', retryInterpretation);
-    retry.append(retryButton);
-    result.append(retry);
+    card.classList.add('revealed');
   }
 }
 
-form.addEventListener('submit', async (event) => {
+async function run() {
+  error.hidden = reset.hidden = true;
+  form.querySelector('button').disabled = true;
+  field.readOnly = true;
+  try {
+    draw ??= await post('/api/draw', { question: field.value.trim() });
+    form.hidden = true;
+    const reveal = spread.querySelector('article:last-child.revealed') ? Promise.resolve() : deal();
+    const [images, response] = await Promise.allSettled([
+      reveal, reading.textContent ? { reading: reading.textContent } : post('/api/interpret', draw)
+    ]);
+    reading.textContent = response.value?.reading || '';
+    if (images.status === 'rejected' || !reading.textContent) throw new Error();
+    reading.hidden = false;
+    reset.hidden = false;
+  } catch {
+    error.firstElementChild.textContent = draw ? 'Couldn’t load the reading.' : 'Couldn’t draw cards.';
+    error.hidden = false;
+    reset.hidden = !draw;
+  } finally {
+    field.readOnly = false;
+    form.querySelector('button').disabled = false;
+  }
+}
+
+form.onsubmit = event => {
   event.preventDefault();
-  const question = questionField.value.trim();
-  if (!question) { questionField.focus(); return; }
-  savedDraw = null;
-  button.disabled = true;
-  statusLine.textContent = 'Listening to your question and drawing the cards…';
-  result.hidden = true;
-  try {
-    const data = await postJson('/api/reading', { question });
-    savedDraw = data;
-    render(data);
-    statusLine.textContent = data.reading ? 'Your fresh reading is ready.' : 'Your cards are drawn. The interpretation needs another try.';
-  } catch (error) {
-    statusLine.textContent = error.message;
-  } finally { button.disabled = false; }
-});
-
-async function retryInterpretation() {
-  if (!savedDraw) return;
-  const retryButton = result.querySelector('.retry-row button');
-  if (retryButton) retryButton.disabled = true;
-  statusLine.textContent = 'Asking for an interpretation of the same cards…';
-  try {
-    const data = await postJson('/api/interpret', { question: savedDraw.question, spreadId: savedDraw.spreadId, cards: savedDraw.cards, topicId: savedDraw.topicId });
-    savedDraw = { ...savedDraw, reading: data.reading, interpretationError: null };
-    render(savedDraw);
-    statusLine.textContent = 'Your reading is ready.';
-  } catch (error) {
-    savedDraw.interpretationError = error.message;
-    render(savedDraw);
-    statusLine.textContent = 'The interpretation did not come through. Your card draw is unchanged.';
-  }
-}
+  if (field.value.trim()) run();
+  else field.focus();
+};
+retry.onclick = run;
+reset.onclick = () => {
+  draw = null;
+  spread.replaceChildren();
+  reading.textContent = '';
+  reset.hidden = spread.hidden = reading.hidden = error.hidden = true;
+  form.reset();
+  form.hidden = false;
+  window.scrollTo(0, 0);
+  field.focus({ preventScroll: true });
+};
